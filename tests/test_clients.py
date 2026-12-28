@@ -50,6 +50,40 @@ def test_sidecar_rejects_unknown_acknowledgement(service, monkeypatch):
         Kuma(service.settings).update(1, {"jsonPath": "state"})
 
 
+@pytest.mark.parametrize("response", [
+    [], {}, {"monitors": None}, {"monitors": {}}, {"monitors": ""}, {"monitors": [{"id": 0}]},
+])
+def test_monitor_listing_rejects_malformed_response(service, monkeypatch, response):
+    mock_http(monkeypatch, lambda _: httpx.Response(200, json=response))
+    with pytest.raises(DependencyError, match="invalid monitor listing"):
+        Kuma(service.settings).monitors()
+
+
+def test_monitor_listing_accepts_empty_list(service, monkeypatch):
+    mock_http(monkeypatch, lambda _: httpx.Response(200, json={"monitors": []}))
+    assert Kuma(service.settings).monitors() == []
+
+
+def test_invalid_monitor_listing_keeps_pending_removal(service, monkeypatch):
+    service.save("sensor.battery", Condition(kind="numeric", operator=">", value="20"))
+    service.reconcile()
+    service.remove("sensor.battery")
+
+    with monkeypatch.context() as patch:
+        mock_http(patch, lambda _: httpx.Response(200, json={"monitors": {}}))
+        patch.setattr(service.kuma, "monitors", Kuma(service.settings).monitors)
+        with pytest.raises(DependencyError, match="invalid monitor listing"):
+            service.reconcile()
+
+    rule = service.listing()["items"][0]["rule"]
+    assert rule["deleting"] is True
+    assert rule["monitor_id"] == 1
+    assert service.kuma.deleted == 0
+    service.reconcile()
+    assert service.kuma.deleted == 1
+    assert service.listing()["items"][0]["rule"] is None
+
+
 def test_definite_rejection_can_retry_create(service, monkeypatch):
     service.save("sensor.battery", Condition(kind="numeric", operator=">", value="20"))
     create = service.kuma.create

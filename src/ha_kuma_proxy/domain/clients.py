@@ -206,9 +206,12 @@ class Kuma:
 
     def monitors(self) -> list[RemoteMonitor]:
         data = self.call("GET", "/v1/monitors")
+        monitors = data.get("monitors") if isinstance(data, dict) else None
+        if not isinstance(monitors, list):
+            raise DependencyError("Kuma returned an invalid monitor listing")
         try:
-            return [RemoteMonitor.model_validate(item) for item in data["monitors"]]
-        except (KeyError, TypeError, ValidationError) as exc:
+            return [RemoteMonitor.model_validate(item) for item in monitors]
+        except ValidationError as exc:
             raise DependencyError("Kuma returned an invalid monitor listing") from exc
 
     def monitor(self, monitor_id: int) -> RemoteMonitor:
